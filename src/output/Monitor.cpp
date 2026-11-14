@@ -265,7 +265,7 @@ void CMonitor::onConnect(bool noRule) {
     m_frameScheduler->m_self = WP<CMonitorFrameScheduler>(m_frameScheduler);
     m_windowTransaction      = makeUnique<CMonitorWindowTransaction>(m_self.lock());
 
-    m_tearingState.canTear = m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_DRM;
+    m_tearingState.capable = m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_DRM;
 
     m_description = m_output->description;
     // remove comma character from description. This allow monitor specific rules to work on monitor with comma on their description
@@ -1864,7 +1864,7 @@ uint8_t CMonitor::isTearingBlocked(bool full) {
 
     static auto PTEARINGENABLED = CConfigValue<Config::BOOL>("general:allow_tearing");
 
-    if (!m_tearingState.nextRenderTorn) {
+    if (!m_tearingState.requested) {
         reasons |= TC_NOT_TORN;
         if (!full)
             return reasons;
@@ -1887,7 +1887,7 @@ uint8_t CMonitor::isTearingBlocked(bool full) {
         }
     }
 
-    if (!m_tearingState.canTear) {
+    if (!m_tearingState.capable) {
         reasons |= TC_SUPPORT;
         if (!full) {
             LOG(Log::WARN, "Tearing commit requested but monitor doesn't support it, ignoring");
@@ -1923,10 +1923,13 @@ void CMonitor::updateSurfaceScaleTransformDetails() {
     }
 }
 
-bool CMonitor::updateTearing() {
-    m_tearingState.activelyTearing = !isTearingBlocked();
-    m_tearingState.nextRenderTorn  = false;
-    return m_tearingState.activelyTearing;
+bool CMonitor::updateTearing(bool commit) {
+    // Rendering ahead of the next frame event must not consume a tearing request.
+    const bool CAN_CONSUME = commit && !m_outputBusy;
+    m_tearingState.active  = CAN_CONSUME && !isTearingBlocked();
+    if (CAN_CONSUME)
+        m_tearingState.requested = false;
+    return m_tearingState.active;
 }
 
 uint16_t CMonitor::isDSBlocked(bool full) {
@@ -2068,7 +2071,7 @@ bool CMonitor::attemptDirectScanout() {
         //#TODO this entire bit is bootleg deluxe, above bit is to not make vrr go down the drain, returning early here means fifo gets forever locked.
         PSURFACE->presentFeedback(Time::steadyNow(), m_self.lock(), true);
 
-        if (PSURFACE->m_fifo && !m_tearingState.activelyTearing && *PSAMEFIFO)
+        if (PSURFACE->m_fifo && !m_tearingState.active && *PSAMEFIFO)
             PSURFACE->m_stateQueue.unlockFirst(LOCK_REASON_FIFO);
 
         return true;
@@ -2143,7 +2146,7 @@ bool CMonitor::attemptDirectScanout() {
         .damage            = std::move(damageTransaction),
         .scanoutCandidate  = PCANDIDATE,
         .rollbackSwapchain = false,
-        .tearing           = m_tearingState.activelyTearing,
+        .tearing           = m_tearingState.active,
         .vrr               = m_vrrActive,
         .previousFormat    = previousFormat,
     };
@@ -2155,11 +2158,7 @@ bool CMonitor::attemptDirectScanout() {
         return false;
     }
 
-    scanoutCommitted = true;
-
-    if (m_tearingState.activelyTearing)
-        m_tearingState.busy = true;
-
+    scanoutCommitted           = true;
     m_scanoutNeedsCursorUpdate = false;
 
     if (!PBUFFER->lockedByBackend || PBUFFER->m_hlEvents.backendRelease)
@@ -2240,7 +2239,7 @@ bool CMonitor::shouldUseSoftwareCursors() {
     static auto PNOHW      = CConfigValue<Config::INTEGER>("cursor:no_hardware_cursors");
     static auto PINVISIBLE = CConfigValue<Config::BOOL>("cursor:invisible");
 
-    if (m_tearingState.activelyTearing)
+    if (m_tearingState.active)
         return true;
 
     if (*PINVISIBLE != 0)
@@ -2330,7 +2329,7 @@ void CMonitor::debugLastPresentation(const std::string& message) {
 }
 
 void CMonitor::onCursorMovedOnMonitor() {
-    if (!m_tearingState.activelyTearing || !m_solitaryClient || !g_pHyprRenderer->shouldRenderCursor())
+    if (!m_tearingState.active || !m_solitaryClient || !g_pHyprRenderer->shouldRenderCursor())
         return;
 
     // submit a frame immediately. This will only update the cursor pos.
@@ -2344,7 +2343,7 @@ void CMonitor::onCursorMovedOnMonitor() {
     // and throws a "nO pRoP cAn Be ChAnGeD dUrInG AsYnC fLiP" on crtc_x
     // this will throw too but fix it if we use sw cursors
 
-    m_tearingState.frameScheduledWhileBusy = true;
+    m_tearingState.requested = true;
 }
 
 bool CMonitor::supportsWideColor() {

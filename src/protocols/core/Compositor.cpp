@@ -783,7 +783,7 @@ bool CWLSurfaceResource::isTearing() {
 
             auto box = m_hlSurface->getSurfaceBoxGlobal();
             if (box && !box->intersection({m->m_position, m->m_size}).empty()) {
-                if (m->m_tearingState.activelyTearing)
+                if (m->m_tearingState.active)
                     return true;
             }
         }
@@ -792,7 +792,7 @@ bool CWLSurfaceResource::isTearing() {
             if (!m)
                 continue;
 
-            if (m->m_tearingState.activelyTearing)
+            if (m->m_tearingState.active)
                 return true;
         }
     }

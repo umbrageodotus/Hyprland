@@ -193,7 +193,7 @@ const std::array<const char*, Monitor::CMonitor::TC_CHECKS_COUNT> TEARING_REASON
 
 std::string                                                       CCommandFormatter::getTearingBlockedReason(PHLMONITOR m, eHyprCtlOutputFormat format) {
     const auto reasons = m->isTearingBlocked(true);
-    if (!reasons || (reasons == Monitor::CMonitor::TC_NOT_TORN && m->m_tearingState.activelyTearing))
+    if (!reasons || (reasons == Monitor::CMonitor::TC_NOT_TORN && m->m_tearingState.active))
         return "null";
 
     std::string reasonStr = "";
@@ -308,7 +308,7 @@ std::string CCommandFormatter::getMonitorData(PHLMONITOR m, eHyprCtlOutputFormat
             tf(m->m_output->state->state().adaptiveSync),
             rc<uint64_t>(m->m_solitaryClient.get()),
             getSolitaryBlockedReason(m, format),
-            tf(m->m_tearingState.activelyTearing),
+            tf(m->m_tearingState.active),
             getTearingBlockedReason(m, format),
             rc<uint64_t>(m->m_lastScanout.get()),
             getDSBlockedReason(m, format),
@@ -357,7 +357,7 @@ std::string CCommandFormatter::getMonitorData(PHLMONITOR m, eHyprCtlOutputFormat
             m->m_output->state->state().adaptiveSync,
             rc<uint64_t>(m->m_solitaryClient.get()),
             getSolitaryBlockedReason(m, format),
-            m->m_tearingState.activelyTearing,
+            m->m_tearingState.active,
             getTearingBlockedReason(m, format),
             rc<uint64_t>(m->m_lastScanout.get()),
             getDSBlockedReason(m, format),

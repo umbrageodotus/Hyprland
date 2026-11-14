@@ -1844,16 +1844,13 @@ void CWindow::commitWindow(bool initialCommit) {
 void CWindow::tearOnSurfaceCommit(SP<CWLSurfaceResource> surface, bool hadDamage) {
     const auto PMONITOR = m_monitor.lock();
 
-    if (!hadDamage || !surface || !PMONITOR || PMONITOR->m_solitaryClient.lock() != m_self.lock() || !canBeTorn() || !PMONITOR->m_tearingState.canTear ||
+    if (!hadDamage || !surface || !PMONITOR || PMONITOR->m_solitaryClient.lock() != m_self.lock() || !canBeTorn() || !PMONITOR->m_tearingState.capable ||
         !surface->m_current.texture)
         return;
 
-    if (PMONITOR->m_tearingState.busy)
-        PMONITOR->m_tearingState.frameScheduledWhileBusy = true;
-    else {
-        PMONITOR->m_tearingState.nextRenderTorn = true;
+    PMONITOR->m_tearingState.requested = true;
+    if (!PMONITOR->m_outputBusy)
         g_pHyprRenderer->renderMonitor(PMONITOR);
-    }
 }
 
 void CWindow::destroyWindow() {

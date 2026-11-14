@@ -23,6 +23,12 @@ void CMonitorFrameScheduler::onSyncFired() {
     if (!PMONITOR || !newSchedulingEnabled())
         return;
 
+    // Leave the damage for a tearing render once the output is ready.
+    if (PMONITOR->m_tearingState.requested) {
+        m_renderAtFrame = true;
+        return;
+    }
+
     // Sync fired: reset submitted state, set as rendered. Check the last render time. If we are running
     // late, we will instantly render here.
 
@@ -75,9 +81,8 @@ void CMonitorFrameScheduler::onPresented() {
 
         g_pHyprRenderer->commitPendingAndDoExplicitSync(ml); // commit the pending frame. If it didn't fire yet (is not rendered) it doesn't matter. Syncs will wait.
 
-        // schedule a frame: we might have some missed damage, which got cleared due to the above commit.
-        // TODO: this is not always necessary, but doesn't hurt in general. We likely won't hit this if nothing's happening anyways.
-        if (ml->m_damage.hasChanged())
+        // The staged frame may not cover newer damage or a pending tearing request.
+        if (ml->m_damage.hasChanged() || ml->m_tearingState.requested)
             ml->scheduleFrame();
     });
 }
@@ -89,16 +94,10 @@ void CMonitorFrameScheduler::onFrame() {
 
     PMONITOR->recheckSolitary();
 
-    PMONITOR->m_tearingState.busy = false;
+    PMONITOR->m_outputBusy = false;
 
-    if (PMONITOR->m_tearingState.activelyTearing && PMONITOR->m_solitaryClient.lock() /* can be invalidated by a recheck */) {
-
-        if (!PMONITOR->m_tearingState.frameScheduledWhileBusy)
-            return; // we did not schedule a frame yet to be displayed, but we are tearing. Why render?
-
-        PMONITOR->m_tearingState.nextRenderTorn          = true;
-        PMONITOR->m_tearingState.frameScheduledWhileBusy = false;
-    }
+    if (PMONITOR->m_tearingState.active && PMONITOR->m_solitaryClient && !PMONITOR->m_tearingState.requested)
+        return; // No new tearing frame was requested.
 
     if (!newSchedulingEnabled()) {
         PMONITOR->m_lastPresentationTimer.reset();

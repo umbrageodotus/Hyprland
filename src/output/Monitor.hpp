@@ -149,6 +149,8 @@ namespace Monitor {
         UP<COutputCommitCoordinator>   m_commitCoordinator;
         UP<CMonitorWindowTransaction>  m_windowTransaction;
 
+        bool                           m_outputBusy = false;
+
         // mirroring
         PHLMONITORREF              m_mirrorOf;
         std::vector<PHLMONITORREF> m_mirrors;
@@ -186,12 +188,9 @@ namespace Monitor {
         int               m_zoomAnimFrameCounter = 0;
 
         struct {
-            bool canTear         = false;
-            bool nextRenderTorn  = false;
-            bool activelyTearing = false;
-
-            bool busy                    = false;
-            bool frameScheduledWhileBusy = false;
+            bool capable   = false;
+            bool active    = false;
+            bool requested = false;
         } m_tearingState;
 
         struct {
@@ -290,7 +289,7 @@ namespace Monitor {
         void         recheckSolitary();
         uint8_t      isTearingBlocked(bool full = false);
         void         updateSurfaceScaleTransformDetails();
-        bool         updateTearing();
+        bool         updateTearing(bool commit);
         uint16_t     isDSBlocked(bool full = false);
         bool         attemptDirectScanout();
         void         handleDSleave();
