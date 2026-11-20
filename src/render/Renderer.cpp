@@ -2803,7 +2803,6 @@ bool IHyprRenderer::commitPendingAndDoExplicitSync(PHLMONITOR pMonitor, std::opt
         .renderedDamage    = staged ? staged->damage : renderedDamage,
         .rollbackSwapchain = true,
         .tearing           = pMonitor->m_output->state->state().presentationMode == Aquamarine::AQ_OUTPUT_PRESENTATION_IMMEDIATE,
-        .vrr               = pMonitor->m_vrrActive,
         .copyFBPrepared    = staged ? staged->copyFBPrepared : pMonitor->needsACopyFB(),
     };
 
