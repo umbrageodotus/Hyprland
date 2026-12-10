@@ -162,21 +162,17 @@ void CPresentationProtocol::onPresented(PHLMONITOR pMonitor, const timespec& whe
         }
     }
 
-    if (m_feedbacks.size() > 10000) {
-        LOG(Log::ERR, "FIXME: presentation has a feedback leak, and has grown to {} pending entries!!! Dropping!!!!!", m_feedbacks.size());
+    std::erase_if(m_feedbacks, [](const auto& other) { return !other->m_surface || other->m_done; });
 
-        // Move the elements from the 9000th position to the end of the vector.
-        std::vector<UP<CPresentationFeedback>> newFeedbacks;
-        newFeedbacks.reserve(m_feedbacks.size() - 9000);
-
-        for (auto it = m_feedbacks.begin() + 9000; it != m_feedbacks.end(); ++it) {
-            newFeedbacks.push_back(std::move(*it));
+    static constexpr size_t MAX_PENDING_FEEDBACKS = 10000;
+    if (m_feedbacks.size() > MAX_PENDING_FEEDBACKS) {
+        const auto firstKept = m_feedbacks.end() - MAX_PENDING_FEEDBACKS;
+        for (auto it = m_feedbacks.begin(); it != firstKept; ++it) {
+            (*it)->sendDiscarded();
         }
-
-        m_feedbacks = std::move(newFeedbacks);
+        m_feedbacks.erase(m_feedbacks.begin(), firstKept);
     }
 
-    std::erase_if(m_feedbacks, [](const auto& other) { return !other->m_surface || other->m_done; });
     std::erase_if(m_queue, [pMonitor, commitID](const auto& other) {
         return !other->m_surface || (other->m_monitor == pMonitor && (!other->m_commitID || *other->m_commitID == commitID)) || !other->m_monitor;
     });
