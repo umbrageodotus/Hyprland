@@ -33,11 +33,7 @@ void CPropRefresher::scheduleRefresh(PropRefreshBits prop) {
     m_propsTripped |= prop;
 
     if (!m_scheduled && g_pEventLoopManager) {
-        m_scheduledRefreshSeq = g_pEventLoopManager->doLater([this, weak = WP<CPropRefresher>{refresher()}] {
-            if (!weak)
-                return;
-            refreshProp(true);
-        });
+        m_scheduledRefresh = g_pEventLoopManager->deferScoped([this] { refreshProp(true); });
 
         m_scheduled = true;
     }
@@ -45,11 +41,10 @@ void CPropRefresher::scheduleRefresh(PropRefreshBits prop) {
 
 int CPropRefresher::executeScheduledRefreshImmediately() {
 
-    if (!m_scheduled || m_scheduledRefreshSeq == 0)
+    if (!m_scheduledRefresh)
         return 1;
 
-    g_pEventLoopManager->removeDoLater(m_scheduledRefreshSeq);
-    // m_scheduledRefreshSeq must be reset back to 0 during refreshProp() call
+    m_scheduledRefresh.reset();
     refreshProp(false);
     return 0;
 }
@@ -158,9 +153,9 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
     if (m_propsTripped & REFRESH_GRADIENTS_GROUPBAR)
         refreshGroupBarGradients();
 
-    m_scheduled           = false;
-    m_scheduledRefreshSeq = 0;
-    m_propsTripped        = 0;
+    m_scheduledRefresh.reset();
+    m_scheduled    = false;
+    m_propsTripped = 0;
 
     Event::bus()->m_events.config.props_refreshed.emit(execdAsScheduled);
 }

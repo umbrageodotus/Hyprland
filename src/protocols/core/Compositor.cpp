@@ -618,14 +618,9 @@ void CWLSurfaceResource::scheduleState(WP<SSurfaceState> state) {
     };
 
     if (state->updated.bits.acquire) {
-        auto waiter = state->acquire.addWaiter([state, whenReadable]() { whenReadable(state); });
-        // the waiter may have fired (and dropped this state), so re check.
-        if (state) {
-            state->acquireWaiter = waiter;
-            // a null waiter means it either fired immediately or failed to register
-            if (!waiter)
-                whenReadable(state);
-        }
+        state->acquireWaiter = state->acquire.addWaiter([state, whenReadable] { whenReadable(state); });
+        if (!state->acquireWaiter)
+            whenReadable(state);
     } else if (state->buffer && state->buffer->isSynchronous()) {
         // synchronous (shm) buffers can be read immediately
         m_stateQueue.unlockFence(state);
@@ -641,20 +636,22 @@ void CWLSurfaceResource::scheduleState(WP<SSurfaceState> state) {
 void CWLSurfaceResource::drainSyncFds(WP<SSurfaceState> state, eLockReason reason) {
     auto& fds = state->buffer->m_syncFds;
 
-    std::erase_if(fds, [](const auto& fd) { return fd.isReadable(); });
+    std::erase_if(fds, [](const auto& fd) { return !fd.isValid() || fd.isReadable(); });
 
     if (!fds.empty()) {
         auto fd = std::move(fds.front());
         fds.erase(fds.begin());
-        auto waiter = g_pEventLoopManager->doOnReadable(std::move(fd), [this, surf = m_self, state, reason]() {
+        state->acquireWaiter = g_pEventLoopManager->waitReadableScoped(std::move(fd), [this, surf = m_self, state, reason] {
             if (!surf || !state)
                 return;
 
             drainSyncFds(state, reason);
         });
 
-        if (state)
-            state->acquireWaiter = waiter;
+        if (!state->acquireWaiter) {
+            m_stateQueue.dropState(state);
+            m_stateQueue.tryProcess();
+        }
         return;
     }
 

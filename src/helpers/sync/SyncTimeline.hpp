@@ -13,7 +13,7 @@
 */
 
 struct wl_event_source;
-struct SReadableWaiter;
+class CScopedReadableWait;
 
 class CSyncTimeline {
   public:
@@ -24,9 +24,10 @@ class CSyncTimeline {
     // check if the timeline point has been signaled
     // flags: DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT or DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE
     // std::nullopt on fail
-    std::optional<bool>            check(uint64_t point, uint32_t flags);
+    std::optional<bool> check(uint64_t point, uint32_t flags);
 
-    WP<SReadableWaiter>            addWaiter(std::function<void()>&& waiter, uint64_t point, uint32_t flags);
+    // Returns null if the point is already signaled or the wait could not be registered.
+    SP<CScopedReadableWait>        addWaiter(std::function<void()>&& waiter, uint64_t point, uint32_t flags);
     Hyprutils::OS::CFileDescriptor exportAsSyncFileFD(uint64_t src);
     bool                           importFromSyncFileFD(uint64_t dst, Hyprutils::OS::CFileDescriptor& fd);
     bool                           transfer(SP<CSyncTimeline> from, uint64_t fromPoint, uint64_t toPoint);

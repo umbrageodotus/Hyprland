@@ -54,6 +54,10 @@ bool COutputCommitCoordinator::deferStateCommit() {
     return true;
 }
 
+bool COutputCommitCoordinator::hasStagedRender() const {
+    return m_stagedRender.has_value();
+}
+
 void COutputCommitCoordinator::stageRenderedDamage(const CRegion& damage, bool copyFBPrepared) {
     m_stagedRender = SStagedRender{
         .damage         = damage,

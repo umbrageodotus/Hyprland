@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 #include <ranges>
+#include <utility>
 
 #include <sys/timerfd.h>
 #include <ctime>
@@ -18,13 +19,26 @@ using namespace Hyprutils::OS;
 
 static uint64_t LAST_DO_LATER_SEQ = 1;
 
-SEventLoopDoLaterLock::SEventLoopDoLaterLock(uint64_t seq_) : seq(seq_) {
+SScopedDeferred::SScopedDeferred(WP<SIdleQueue> queue_, uint64_t seq_) : queue(std::move(queue_)), seq(seq_) {
     ;
 }
 
-SEventLoopDoLaterLock::~SEventLoopDoLaterLock() {
-    if (g_pEventLoopManager && seq > 0)
-        g_pEventLoopManager->removeDoLater(seq);
+SScopedDeferred::~SScopedDeferred() {
+    if (queue)
+        queue->remove(seq);
+}
+
+CScopedReadableWait::CScopedReadableWait(WP<SReadableWaiter> waiter) : m_waiter(std::move(waiter)) {
+    ;
+}
+
+CScopedReadableWait::~CScopedReadableWait() {
+    if (m_waiter && m_waiter->source)
+        m_waiter->manager.removeReadableWaiter(m_waiter);
+}
+
+bool CScopedReadableWait::isReadable() const {
+    return !m_waiter || m_waiter->fd.isReadable();
 }
 
 CEventLoopManager::CEventLoopManager(wl_display* display, wl_event_loop* wlEventLoop) {
@@ -38,12 +52,15 @@ CEventLoopManager::~CEventLoopManager() {
         wl_event_source_remove(eventSourceData.eventSource);
     }
 
-    m_readableWaiters.clear();
+    // A callback can own another scoped wait; detach the queue before destroying callbacks.
+    std::exchange(m_readableWaiters, {}).clear();
 
     if (m_wayland.eventSource)
         wl_event_source_remove(m_wayland.eventSource);
-    if (m_idle.eventSource)
-        wl_event_source_remove(m_idle.eventSource);
+    if (m_idle->eventSource)
+        wl_event_source_remove(m_idle->eventSource);
+    m_idle->eventSource = nullptr;
+    std::exchange(m_idle->fns, {}).clear();
     if (m_configWatcherInotifySource)
         wl_event_source_remove(m_configWatcherInotifySource);
 }
@@ -82,12 +99,12 @@ static int handleWaiterFD(int fd, uint32_t mask, void* data) {
 
     if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
         LOG(Log::ERR, "handleWaiterFD: readable waiter error");
-        g_pEventLoopManager->onFdReadableFail(waiter);
+        waiter->manager.onFdReadableFail(waiter);
         return 0;
     }
 
     if (mask & WL_EVENT_READABLE)
-        g_pEventLoopManager->onFdReadable(waiter);
+        waiter->manager.onFdReadable(waiter);
 
     return 0;
 }
@@ -95,11 +112,11 @@ static int handleWaiterFD(int fd, uint32_t mask, void* data) {
 void CEventLoopManager::onFdReadable(SReadableWaiter* waiter) {
     auto it = std::ranges::find_if(m_readableWaiters, [waiter](const UP<SReadableWaiter>& w) { return waiter == w.get() && w->fd == waiter->fd && w->source == waiter->source; });
 
-    // ???
     if (it == m_readableWaiters.end())
         return;
 
-    if (waiter->source) { // remove even_source if fn() somehow causes a reentry
+    // Detach before invoking a callback that can reenter the event loop.
+    if (waiter->source) {
         wl_event_source_remove(waiter->source);
         waiter->source = nullptr;
     }
@@ -114,11 +131,10 @@ void CEventLoopManager::onFdReadable(SReadableWaiter* waiter) {
 void CEventLoopManager::onFdReadableFail(SReadableWaiter* waiter) {
     auto it = std::ranges::find_if(m_readableWaiters, [waiter](const UP<SReadableWaiter>& w) { return waiter == w.get() && w->fd == waiter->fd && w->source == waiter->source; });
 
-    // ???
     if (it == m_readableWaiters.end())
         return;
 
-    m_readableWaiters.erase(it);
+    removeReadableWaiter(*it);
 }
 
 void CEventLoopManager::enterLoop() {
@@ -215,15 +231,15 @@ void CEventLoopManager::nudgeTimers() {
 uint64_t CEventLoopManager::doLater(const std::function<void()>& fn) {
     const uint64_t NEW_SEQ = ++LAST_DO_LATER_SEQ;
 
-    m_idle.fns.emplace_back(NEW_SEQ, fn);
+    m_idle->fns.emplace_back(NEW_SEQ, fn);
 
-    if (m_idle.eventSource)
+    if (m_idle->eventSource)
         return NEW_SEQ;
 
-    m_idle.eventSource = wl_event_loop_add_idle(
+    m_idle->eventSource = wl_event_loop_add_idle(
         m_wayland.loop,
         [](void* data) {
-            auto IDLE         = sc<CEventLoopManager::SIdleData*>(data);
+            auto IDLE         = sc<SIdleQueue*>(data);
             IDLE->eventSource = nullptr;
 
             const uint64_t LAST_SEQ = LAST_DO_LATER_SEQ;
@@ -236,22 +252,31 @@ uint64_t CEventLoopManager::doLater(const std::function<void()>& fn) {
                     fn();
             }
         },
-        &m_idle);
+        m_idle.get());
 
     return NEW_SEQ;
 }
 
 void CEventLoopManager::removeDoLater(uint64_t seq) {
-    std::erase_if(m_idle.fns, [&seq](const auto& e) { return e.first == seq; });
+    m_idle->remove(seq);
+}
 
-    if (m_idle.fns.empty() && m_idle.eventSource) {
-        wl_event_source_remove(m_idle.eventSource);
-        m_idle.eventSource = nullptr;
+void SIdleQueue::remove(uint64_t seq) {
+    const auto it = std::ranges::find_if(fns, [seq](const auto& entry) { return entry.first == seq; });
+    if (it == fns.end())
+        return;
+
+    // Destroy captures only after erasing: they may cancel another callback on this queue.
+    auto removed = std::move(it->second);
+    fns.erase(it);
+    if (fns.empty() && eventSource) {
+        wl_event_source_remove(eventSource);
+        eventSource = nullptr;
     }
 }
 
-UP<SEventLoopDoLaterLock> CEventLoopManager::doLaterLock(const std::function<void()>& fn) {
-    return makeUnique<SEventLoopDoLaterLock>(doLater(fn));
+UP<SScopedDeferred> CEventLoopManager::deferScoped(const std::function<void()>& fn) {
+    return makeUnique<SScopedDeferred>(m_idle, doLater(fn));
 }
 
 WP<SReadableWaiter> CEventLoopManager::doOnReadable(CFileDescriptor fd, std::function<void()>&& fn) {
@@ -260,18 +285,36 @@ WP<SReadableWaiter> CEventLoopManager::doOnReadable(CFileDescriptor fd, std::fun
         return nullptr;
     }
 
-    auto& waiter   = m_readableWaiters.emplace_back(makeUnique<SReadableWaiter>(nullptr, std::move(fd), std::move(fn)));
-    waiter->source = wl_event_loop_add_fd(g_pEventLoopManager->m_wayland.loop, waiter->fd.get(), WL_EVENT_READABLE, ::handleWaiterFD, waiter.get());
+    return registerReadableWaiter(std::move(fd), std::move(fn));
+}
 
-    return waiter;
+SP<CScopedReadableWait> CEventLoopManager::waitReadableScoped(CFileDescriptor fd, std::function<void()>&& fn) {
+    if (auto waiter = registerReadableWaiter(std::move(fd), std::move(fn)))
+        return makeShared<CScopedReadableWait>(std::move(waiter));
+    return nullptr;
+}
+
+WP<SReadableWaiter> CEventLoopManager::registerReadableWaiter(CFileDescriptor fd, std::function<void()>&& fn) {
+    if (!fd.isValid())
+        return nullptr;
+
+    auto waiter    = makeUnique<SReadableWaiter>(*this, std::move(fd), std::move(fn));
+    waiter->source = wl_event_loop_add_fd(m_wayland.loop, waiter->fd.get(), WL_EVENT_READABLE, ::handleWaiterFD, waiter.get());
+    if (!waiter->source) {
+        LOG(Log::ERR, "CEventLoopManager: failed to register readable FD");
+        return nullptr;
+    }
+
+    return m_readableWaiters.emplace_back(std::move(waiter));
 }
 
 void CEventLoopManager::removeReadableWaiter(const WP<SReadableWaiter>& waiter) {
-    if (!waiter)
+    const auto it = std::ranges::find_if(m_readableWaiters, [&waiter](const auto& other) { return waiter == other; });
+    if (it == m_readableWaiters.end())
         return;
 
-    // erasing the owning UP runs ~SReadableWaiter, which removes the wl_event_source.
-    std::erase_if(m_readableWaiters, [&waiter](const UP<SReadableWaiter>& w) { return waiter == w; });
+    auto removed = std::move(*it);
+    m_readableWaiters.erase(it);
 }
 
 void CEventLoopManager::syncPollFDs() {

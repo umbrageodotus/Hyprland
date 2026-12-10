@@ -6,10 +6,8 @@
 CSurfaceStateQueue::CSurfaceStateQueue(WP<CWLSurfaceResource> surf) : m_surface(std::move(surf)) {}
 
 void CSurfaceStateQueue::clear() {
-    for (const auto& state : m_queue) {
-        state->cancelFenceWaiter();
+    for (const auto& state : m_queue)
         PROTO::presentation->discardFeedbacks(state->presentationFeedbacks);
-    }
 
     m_queue.clear();
 }
@@ -23,7 +21,6 @@ void CSurfaceStateQueue::dropState(const WP<SSurfaceState>& state) {
     if (it == m_queue.end())
         return;
 
-    (*it)->cancelFenceWaiter();
     PROTO::presentation->discardFeedbacks((*it)->presentationFeedbacks);
 
     m_queue.erase(it);
@@ -58,7 +55,7 @@ void CSurfaceStateQueue::unlockFence(const WP<SSurfaceState>& state) {
             continue;
 
         s->lockMask &= ~LOCK_REASON_FENCE;
-        s->cancelFenceWaiter();
+        s->acquireWaiter.reset();
     }
 
     tryProcess();
@@ -100,7 +97,7 @@ void CSurfaceStateQueue::tryProcess() {
         auto next = std::next(m_queue.begin());
         if (next != m_queue.end() && !(*next)->isLocked()) {
             front->mergeFrom(**next);
-            (*next)->cancelFenceWaiter();
+
             m_queue.erase(next);
             continue;
         }

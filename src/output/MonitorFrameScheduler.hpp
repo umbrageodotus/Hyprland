@@ -4,8 +4,8 @@
 
 #include <chrono>
 
-struct SEventLoopDoLaterLock;
-struct SReadableWaiter;
+struct SScopedDeferred;
+class CScopedReadableWait;
 
 namespace Monitor {
     class CMonitorFrameScheduler {
@@ -13,7 +13,6 @@ namespace Monitor {
         using stc = std::chrono::steady_clock;
 
         CMonitorFrameScheduler(PHLMONITOR m);
-        ~CMonitorFrameScheduler();
 
         CMonitorFrameScheduler(const CMonitorFrameScheduler&)            = delete;
         CMonitorFrameScheduler(CMonitorFrameScheduler&&)                 = delete;
@@ -29,16 +28,14 @@ namespace Monitor {
         bool                       canRender();
         void                       onFinishRender();
         bool                       newSchedulingEnabled();
-        void                       cancelSyncWaiter();
 
         bool                       m_renderAtFrame = true;
-        bool                       m_pendingThird  = false;
         stc::time_point            m_lastRenderBegun;
 
         PHLMONITORREF              m_monitor;
 
-        UP<SEventLoopDoLaterLock>  m_deferredCommit;
-        WP<SReadableWaiter>        m_syncWaiter;
+        UP<SScopedDeferred>        m_deferredCommit;
+        SP<CScopedReadableWait>    m_syncWaiter;
 
         WP<CMonitorFrameScheduler> m_self;
 

@@ -13,10 +13,6 @@ CMonitorFrameScheduler::CMonitorFrameScheduler(PHLMONITOR m) : m_monitor(m) {
     ;
 }
 
-CMonitorFrameScheduler::~CMonitorFrameScheduler() {
-    cancelSyncWaiter();
-}
-
 bool CMonitorFrameScheduler::newSchedulingEnabled() {
     static auto PENABLENEW = CConfigValue<Config::BOOL>("render:new_render_scheduling");
 
@@ -25,37 +21,26 @@ bool CMonitorFrameScheduler::newSchedulingEnabled() {
 
 void CMonitorFrameScheduler::cancelPending() {
     m_deferredCommit.reset();
-    cancelSyncWaiter();
-    m_pendingThird  = false;
-    m_renderAtFrame = true;
-}
-
-void CMonitorFrameScheduler::cancelSyncWaiter() {
-    if (m_syncWaiter && g_pEventLoopManager)
-        g_pEventLoopManager->removeReadableWaiter(m_syncWaiter);
     m_syncWaiter.reset();
+    m_renderAtFrame = true;
 }
 
 void CMonitorFrameScheduler::onSyncFired() {
     const auto PMONITOR = m_monitor.lock();
-    if (!PMONITOR || !newSchedulingEnabled())
+    m_renderAtFrame     = true;
+    if (!PMONITOR || !newSchedulingEnabled() || PMONITOR->m_commitCoordinator->hasStagedRender() || !canRender())
         return;
-
-    // Sync fired: reset submitted state, set as rendered. Check the last render time. If we are running
-    // late, we will instantly render here.
 
     if (std::chrono::duration_cast<std::chrono::microseconds>(stc::now() - m_lastRenderBegun).count() / 1000.F < 1000.F / PMONITOR->m_refreshRate) {
         // we are in. Frame is valid. We can just render as normal.
         LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onSyncFired, didn't miss.", PMONITOR->m_name);
-        m_renderAtFrame = true;
         return;
     }
 
     LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onSyncFired, missed.", PMONITOR->m_name);
 
-    // we are out. The frame is taking too long to render. Begin rendering immediately, but don't commit yet.
-    m_pendingThird  = true;
-    m_renderAtFrame = false; // block frame rendering, we already scheduled
+    // Render ahead, but leave submission to the next presentation.
+    m_renderAtFrame = false;
 
     m_lastRenderBegun = stc::now();
 
@@ -68,28 +53,27 @@ void CMonitorFrameScheduler::onSyncFired() {
     if (!self)
         return;
 
+    if (!PMONITOR->m_commitCoordinator->hasStagedRender() || !newSchedulingEnabled()) {
+        m_renderAtFrame = true;
+        return;
+    }
+
     onFinishRender();
 }
 
 void CMonitorFrameScheduler::onPresented() {
     const auto PMONITOR = m_monitor.lock();
-    if (!PMONITOR || !newSchedulingEnabled())
+    // A stage created before a scheduling mode change still needs to be drained.
+    if (!PMONITOR || !PMONITOR->m_commitCoordinator->hasStagedRender() || m_deferredCommit)
         return;
 
-    if (!m_pendingThird)
-        return;
+    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onPresented, deferring staged frame submission.", PMONITOR->m_name);
 
-    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onPresented, missed, committing pending.", PMONITOR->m_name);
-
-    m_pendingThird = false;
-
-    LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onPresented, missed, committing pending at the earliest convenience.", PMONITOR->m_name);
-
-    m_deferredCommit = g_pEventLoopManager->doLaterLock([m = PHLMONITORREF{PMONITOR}] {
-        if (!m || !m->m_output)
+    m_deferredCommit = g_pEventLoopManager->deferScoped([this] {
+        m_deferredCommit.reset();
+        const auto ml = m_monitor.lock();
+        if (!ml || !ml->m_output || !ml->m_commitCoordinator->hasStagedRender())
             return;
-
-        auto ml = m.lock();
 
         g_pHyprRenderer->commitPendingAndDoExplicitSync(ml); // commit the pending frame. If it didn't fire yet (is not rendered) it doesn't matter. Syncs will wait.
 
@@ -140,14 +124,14 @@ void CMonitorFrameScheduler::onFrame() {
 
     g_pHyprRenderer->renderMonitor(PMONITOR);
 
-    if (!self)
+    if (!self || !newSchedulingEnabled())
         return;
 
     onFinishRender();
 }
 
 void CMonitorFrameScheduler::onFinishRender() {
-    cancelSyncWaiter();
+    m_syncWaiter.reset();
     const auto SYNC = g_pHyprRenderer->createSyncFDManager();
     if (!SYNC || !SYNC->isValid()) {
         LOG(Log::ERR, "CMonitorFrameScheduler: explicit sync failed, falling back to frame events");
@@ -155,14 +139,12 @@ void CMonitorFrameScheduler::onFinishRender() {
         return;
     }
 
-    const auto WAITER = g_pEventLoopManager->doOnReadable(SYNC->takeFd(), [self = m_self] {
+    m_syncWaiter = g_pEventLoopManager->waitReadableScoped(SYNC->takeFd(), [self = m_self] {
         if (self)
             self->onSyncFired();
     });
-
-    // An already readable FD invokes the callback inline, which can register a newer waiter.
-    if (WAITER)
-        m_syncWaiter = WAITER;
+    if (!m_syncWaiter)
+        m_renderAtFrame = true;
 }
 
 bool CMonitorFrameScheduler::canRender() {

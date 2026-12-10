@@ -50,6 +50,7 @@ namespace Monitor {
         bool                         ownsCommit(uint64_t id) const;
         bool                         shouldForwardCommitEvent() const;
         bool                         deferStateCommit();
+        bool                         hasStagedRender() const;
         void                         stageRenderedDamage(const CRegion& damage, bool copyFBPrepared);
         std::optional<SStagedRender> takeStagedRender();
         eSubmitResult                submit(SFrame&& frame);

@@ -106,16 +106,10 @@ bool SSurfaceState::fenceSignaled() const {
         }
     }
 
-    if (acquireWaiter && !acquireWaiter->fd.isReadable())
+    if (acquireWaiter && !acquireWaiter->isReadable())
         return false;
 
     return true;
-}
-
-void SSurfaceState::cancelFenceWaiter() {
-    if (acquireWaiter && g_pEventLoopManager)
-        g_pEventLoopManager->removeReadableWaiter(acquireWaiter);
-    acquireWaiter.reset();
 }
 
 void SSurfaceState::mergeFrom(SSurfaceState& ref) {

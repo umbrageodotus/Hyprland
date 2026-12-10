@@ -5,6 +5,8 @@
 
 #include "../../../helpers/memory/Memory.hpp"
 
+struct SScopedDeferred;
+
 namespace Config::Supplementary {
     enum ePropRefreshProp : uint16_t {
         REFRESH_LAYOUTS            = (1 << 0),
@@ -29,11 +31,11 @@ namespace Config::Supplementary {
         int  executeScheduledRefreshImmediately();
 
       private:
-        void            refreshProp(const bool execdAsScheduled);
+        void                refreshProp(const bool execdAsScheduled);
 
-        bool            m_scheduled           = false;
-        uint64_t        m_scheduledRefreshSeq = 0; // 0 if no refresh event scheduled
-        PropRefreshBits m_propsTripped        = 0;
+        UP<SScopedDeferred> m_scheduledRefresh;
+        bool                m_scheduled    = false;
+        PropRefreshBits     m_propsTripped = 0;
     };
 
     UP<CPropRefresher>& refresher();

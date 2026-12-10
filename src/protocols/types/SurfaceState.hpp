@@ -13,7 +13,7 @@ namespace Render {
 class CDRMSyncPointState;
 class CWLCallbackResource;
 class CPresentationFeedback;
-struct SReadableWaiter;
+class CScopedReadableWait;
 
 enum eLockReason : uint8_t {
     LOCK_REASON_NONE  = 0,
@@ -110,9 +110,9 @@ struct SSurfaceState {
     NColorManagement::SColorRepresentation colorRepresentation;
 
     // drm syncobj protocol surface state
-    CDRMSyncPointState  acquire;
-    WP<SReadableWaiter> acquireWaiter;
-    eLockReason         lockMask = LOCK_REASON_NONE;
+    CDRMSyncPointState      acquire;
+    SP<CScopedReadableWait> acquireWaiter;
+    eLockReason             lockMask = LOCK_REASON_NONE;
 
     // texture of surface content, used for rendering
     SP<Render::ITexture> texture;
@@ -137,5 +137,4 @@ struct SSurfaceState {
     bool    isLocked() const;
     bool    fenceSignaled() const;
     void    mergeFrom(SSurfaceState& ref);
-    void    cancelFenceWaiter();
 };

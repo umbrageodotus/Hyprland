@@ -64,7 +64,7 @@ std::optional<bool> CSyncTimeline::check(uint64_t point, uint32_t flags) {
     return ret == 0;
 }
 
-WP<SReadableWaiter> CSyncTimeline::addWaiter(std::function<void()>&& waiter, uint64_t point, uint32_t flags) {
+SP<CScopedReadableWait> CSyncTimeline::addWaiter(std::function<void()>&& waiter, uint64_t point, uint32_t flags) {
     // any failure (incl. -EINVAL on an unmaterialized point) means "not signaled"
     auto tryCheck = [this, &point, &flags]() {
         uint32_t signaled = 0;
@@ -72,10 +72,8 @@ WP<SReadableWaiter> CSyncTimeline::addWaiter(std::function<void()>&& waiter, uin
     };
 
     // skip the eventfd + ioctl + poll + close dance if the point is already there
-    if (tryCheck()) {
-        waiter();
+    if (tryCheck())
         return {};
-    }
 
     auto eventFd = CFileDescriptor(eventfd(0, EFD_CLOEXEC));
 
@@ -89,7 +87,7 @@ WP<SReadableWaiter> CSyncTimeline::addWaiter(std::function<void()>&& waiter, uin
         return {};
     }
 
-    return g_pEventLoopManager->doOnReadable(std::move(eventFd), std::move(waiter));
+    return g_pEventLoopManager->waitReadableScoped(std::move(eventFd), std::move(waiter));
 }
 
 CFileDescriptor CSyncTimeline::exportAsSyncFileFD(uint64_t src) {
