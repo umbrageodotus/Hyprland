@@ -1,6 +1,7 @@
 #include "OutputCommitCoordinator.hpp"
 
 #include "Monitor.hpp"
+#include "MonitorFrameScheduler.hpp"
 #include "../config/ConfigValue.hpp"
 #include "../managers/eventLoop/EventLoopManager.hpp"
 #include "../managers/screenshare/ScreenshareManager.hpp"
@@ -82,6 +83,11 @@ COutputCommitCoordinator::eSubmitResult COutputCommitCoordinator::submit(SFrame&
         if (m_monitor)
             PROTO::presentation->discardUntagged(m_monitor->m_self.lock());
         return SUBMIT_FAILED;
+    }
+
+    if (frame.kind == FRAME_DIRECT_SCANOUT) {
+        m_stagedRender.reset();
+        m_monitor->m_frameScheduler->cancelPending();
     }
 
     const auto CAPS = m_monitor->m_output->commitCapabilities();

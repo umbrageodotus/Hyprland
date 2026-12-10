@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Monitor.hpp"
-#include "../render/SyncFDManager.hpp"
 
 #include <chrono>
+
+struct SEventLoopDoLaterLock;
+struct SReadableWaiter;
 
 namespace Monitor {
     class CMonitorFrameScheduler {
@@ -11,6 +13,7 @@ namespace Monitor {
         using stc = std::chrono::steady_clock;
 
         CMonitorFrameScheduler(PHLMONITOR m);
+        ~CMonitorFrameScheduler();
 
         CMonitorFrameScheduler(const CMonitorFrameScheduler&)            = delete;
         CMonitorFrameScheduler(CMonitorFrameScheduler&&)                 = delete;
@@ -20,11 +23,13 @@ namespace Monitor {
         void                    onSyncFired();
         void                    onPresented();
         void                    onFrame();
+        void                    cancelPending();
 
       private:
         bool                       canRender();
         void                       onFinishRender();
         bool                       newSchedulingEnabled();
+        void                       cancelSyncWaiter();
 
         bool                       m_renderAtFrame = true;
         bool                       m_pendingThird  = false;
@@ -32,7 +37,8 @@ namespace Monitor {
 
         PHLMONITORREF              m_monitor;
 
-        UP<Render::ISyncFDManager> m_sync;
+        UP<SEventLoopDoLaterLock>  m_deferredCommit;
+        WP<SReadableWaiter>        m_syncWaiter;
 
         WP<CMonitorFrameScheduler> m_self;
 

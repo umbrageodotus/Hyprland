@@ -44,6 +44,7 @@
 #include "../helpers/CursorShapes.hpp"
 #include "../helpers/MainLoopExecutor.hpp"
 #include "../output/Monitor.hpp"
+#include "../output/MonitorFrameScheduler.hpp"
 #include "../output/OutputCommitCoordinator.hpp"
 #include "../output/MonitorWindowTransaction.hpp"
 #include "../state/MonitorState.hpp"
@@ -2798,18 +2799,24 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
 }
 
 bool IHyprRenderer::commitPendingAndDoExplicitSync(PHLMONITOR pMonitor, std::optional<Monitor::CDamageRing::CTransaction> damage, const CRegion& renderedDamage) {
-    handleFullscreenSettings(pMonitor);
+    const bool deferred = !damage && renderedDamage.empty();
+    const auto staged   = pMonitor->m_commitCoordinator->takeStagedRender();
+    if (deferred && !staged)
+        return true;
 
-    const auto                                staged = renderedDamage.empty() ? pMonitor->m_commitCoordinator->takeStagedRender() : std::nullopt;
+    if (!deferred)
+        pMonitor->m_frameScheduler->cancelPending();
+
+    handleFullscreenSettings(pMonitor);
 
     Monitor::COutputCommitCoordinator::SFrame frame{
         .kind              = Monitor::COutputCommitCoordinator::FRAME_COMPOSED,
         .damage            = std::move(damage),
-        .renderedDamage    = staged ? staged->damage : renderedDamage,
+        .renderedDamage    = deferred ? staged->damage : renderedDamage,
         .rollbackSwapchain = true,
         .tearing           = pMonitor->m_output->state->state().presentationMode == Aquamarine::AQ_OUTPUT_PRESENTATION_IMMEDIATE,
         .vrr               = pMonitor->m_vrrActive,
-        .copyFBPrepared    = staged ? staged->copyFBPrepared : pMonitor->needsACopyFB(),
+        .copyFBPrepared    = deferred ? staged->copyFBPrepared : pMonitor->needsACopyFB(),
     };
 
     const auto result = pMonitor->m_commitCoordinator->submit(std::move(frame));

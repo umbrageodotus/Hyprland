@@ -2,6 +2,7 @@
 #include "../config/ConfigValue.hpp"
 #include "../Compositor.hpp"
 #include "../render/Renderer.hpp"
+#include "../render/SyncFDManager.hpp"
 #include "../managers/eventLoop/EventLoopManager.hpp"
 #include "OutputCommitCoordinator.hpp"
 
@@ -12,10 +13,27 @@ CMonitorFrameScheduler::CMonitorFrameScheduler(PHLMONITOR m) : m_monitor(m) {
     ;
 }
 
+CMonitorFrameScheduler::~CMonitorFrameScheduler() {
+    cancelSyncWaiter();
+}
+
 bool CMonitorFrameScheduler::newSchedulingEnabled() {
     static auto PENABLENEW = CConfigValue<Config::BOOL>("render:new_render_scheduling");
 
     return *PENABLENEW && g_pHyprRenderer->explicitSyncSupported() && m_monitor && !m_monitor->m_directScanoutIsActive && (!m_monitor->m_commitCoordinator->asyncEnabled());
+}
+
+void CMonitorFrameScheduler::cancelPending() {
+    m_deferredCommit.reset();
+    cancelSyncWaiter();
+    m_pendingThird  = false;
+    m_renderAtFrame = true;
+}
+
+void CMonitorFrameScheduler::cancelSyncWaiter() {
+    if (m_syncWaiter && g_pEventLoopManager)
+        g_pEventLoopManager->removeReadableWaiter(m_syncWaiter);
+    m_syncWaiter.reset();
 }
 
 void CMonitorFrameScheduler::onSyncFired() {
@@ -67,7 +85,7 @@ void CMonitorFrameScheduler::onPresented() {
 
     LOG(Log::TRACE, "CMonitorFrameScheduler: {} -> onPresented, missed, committing pending at the earliest convenience.", PMONITOR->m_name);
 
-    g_pEventLoopManager->doLater([m = PHLMONITORREF{PMONITOR}] {
+    m_deferredCommit = g_pEventLoopManager->doLaterLock([m = PHLMONITORREF{PMONITOR}] {
         if (!m || !m->m_output)
             return;
 
@@ -129,19 +147,22 @@ void CMonitorFrameScheduler::onFrame() {
 }
 
 void CMonitorFrameScheduler::onFinishRender() {
-    m_sync = g_pHyprRenderer->createSyncFDManager(); // this destroys the old sync
-    if (!m_sync || !m_sync->isValid()) {
+    cancelSyncWaiter();
+    const auto SYNC = g_pHyprRenderer->createSyncFDManager();
+    if (!SYNC || !SYNC->isValid()) {
         LOG(Log::ERR, "CMonitorFrameScheduler: explicit sync failed, falling back to frame events");
-        m_sync.reset();
         m_renderAtFrame = true;
         return;
     }
 
-    g_pEventLoopManager->doOnReadable(m_sync->fd().duplicate(), [this, self = m_self] {
-        if (!self) // might've gotten destroyed
-            return;
-        onSyncFired();
+    const auto WAITER = g_pEventLoopManager->doOnReadable(SYNC->takeFd(), [self = m_self] {
+        if (self)
+            self->onSyncFired();
     });
+
+    // An already readable FD invokes the callback inline, which can register a newer waiter.
+    if (WAITER)
+        m_syncWaiter = WAITER;
 }
 
 bool CMonitorFrameScheduler::canRender() {
