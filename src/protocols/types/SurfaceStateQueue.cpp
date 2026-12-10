@@ -6,10 +6,18 @@
 CSurfaceStateQueue::CSurfaceStateQueue(WP<CWLSurfaceResource> surf) : m_surface(std::move(surf)) {}
 
 void CSurfaceStateQueue::clear() {
-    for (const auto& state : m_queue)
+    bool discardedFeedbacks = false;
+    for (const auto& state : m_queue) {
+        if (state->presentationFeedbacks.empty())
+            continue;
+
         PROTO::presentation->discardFeedbacks(state->presentationFeedbacks);
+        discardedFeedbacks = true;
+    }
 
     m_queue.clear();
+    if (discardedFeedbacks)
+        PROTO::presentation->pruneFeedbacks();
 }
 
 WP<SSurfaceState> CSurfaceStateQueue::enqueue(UP<SSurfaceState>&& state) {
@@ -21,7 +29,10 @@ void CSurfaceStateQueue::dropState(const WP<SSurfaceState>& state) {
     if (it == m_queue.end())
         return;
 
-    PROTO::presentation->discardFeedbacks((*it)->presentationFeedbacks);
+    if (!(*it)->presentationFeedbacks.empty()) {
+        PROTO::presentation->discardFeedbacks((*it)->presentationFeedbacks);
+        PROTO::presentation->pruneFeedbacks();
+    }
 
     m_queue.erase(it);
 }

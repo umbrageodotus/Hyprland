@@ -165,7 +165,10 @@ CWLSurfaceResource::CWLSurfaceResource(SP<CWlSurface> resource_) : m_resource(re
         m_events.precommit.emit();
         if (m_pending.rejected) {
             m_pending.rejected = false;
-            PROTO::presentation->discardFeedbacks(m_pending.presentationFeedbacks);
+            if (!m_pending.presentationFeedbacks.empty()) {
+                PROTO::presentation->discardFeedbacks(m_pending.presentationFeedbacks);
+                PROTO::presentation->pruneFeedbacks();
+            }
             dropPendingBuffer();
             return;
         }
@@ -849,6 +852,7 @@ void CWLSurfaceResource::presentFeedback(const Time::steady_tp& when, PHLMONITOR
     // discarded content will never be scanned out, so there is no present event coming.
     if (discarded) {
         PROTO::presentation->discardFeedbacks(m_current.presentationFeedbacks);
+        PROTO::presentation->pruneFeedbacks();
         return;
     }
 

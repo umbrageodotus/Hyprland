@@ -117,8 +117,10 @@ void SSurfaceState::mergeFrom(SSurfaceState& ref) {
     barrierSet |= ref.barrierSet;
 
     if (ref.updated.bits.buffer) {
-        if (!presentationFeedbacks.empty())
+        if (!presentationFeedbacks.empty()) {
             PROTO::presentation->discardFeedbacks(presentationFeedbacks);
+            PROTO::presentation->pruneFeedbacks();
+        }
 
         buffer     = ref.buffer;
         texture    = ref.texture;
@@ -176,8 +178,10 @@ void SSurfaceState::updateFrom(SSurfaceState& ref) {
     updated = ref.updated;
 
     if (ref.updated.bits.buffer) {
-        if (!presentationFeedbacks.empty())
+        if (!presentationFeedbacks.empty()) {
             PROTO::presentation->discardFeedbacks(presentationFeedbacks);
+            PROTO::presentation->pruneFeedbacks();
+        }
 
         buffer     = ref.buffer;
         texture    = ref.texture;

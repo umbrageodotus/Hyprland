@@ -93,12 +93,13 @@ void CPresentationFeedback::sendDiscarded() {
 
 CPresentationProtocol::CPresentationProtocol(const wl_interface* iface, const int& ver, const std::string& name) : IWaylandProtocol(iface, ver, name) {
     static auto P = Event::bus()->m_events.monitor.removed.listen([this](PHLMONITOR mon) {
-        for (auto& data : m_queue) {
-            if (!data->m_surface || data->m_monitor == mon)
-                discardFeedbacks(data->m_feedbacks);
-        }
-
-        std::erase_if(m_queue, [mon](const auto& other) { return !other->m_surface || other->m_monitor == mon; });
+        std::erase_if(m_queue, [this, &mon](const auto& data) {
+            if (data->m_surface && data->m_monitor && data->m_monitor != mon)
+                return false;
+            discardFeedbacks(data->m_feedbacks);
+            return true;
+        });
+        pruneFeedbacks();
     });
 }
 
@@ -162,7 +163,7 @@ void CPresentationProtocol::onPresented(PHLMONITOR pMonitor, const timespec& whe
         }
     }
 
-    std::erase_if(m_feedbacks, [](const auto& other) { return !other->m_surface || other->m_done; });
+    pruneFeedbacks();
 
     static constexpr size_t MAX_PENDING_FEEDBACKS = 10000;
     if (m_feedbacks.size() > MAX_PENDING_FEEDBACKS) {
@@ -192,44 +193,45 @@ void CPresentationProtocol::tagQueued(PHLMONITOR monitor, uint64_t commitID, boo
 }
 
 void CPresentationProtocol::discardQueued(PHLMONITOR monitor, uint64_t commitID) {
-    for (const auto& data : m_queue) {
-        if (!data->m_surface || data->m_monitor != monitor || !data->m_commitID || *data->m_commitID != commitID)
-            continue;
-
-        discardFeedbacks(data->m_feedbacks);
-    }
-
-    std::erase_if(m_queue, [monitor, commitID](const auto& data) {
-        return !data->m_surface || (data->m_monitor == monitor && data->m_commitID && *data->m_commitID == commitID) || !data->m_monitor;
-    });
+    discardQueuedMatching(monitor, commitID);
 }
 
 void CPresentationProtocol::discardUntagged(PHLMONITOR monitor) {
-    for (const auto& data : m_queue) {
-        if (!data->m_surface || data->m_monitor != monitor || data->m_commitID)
-            continue;
+    discardQueuedMatching(monitor, std::nullopt);
+}
 
+void CPresentationProtocol::discardQueuedMatching(PHLMONITOR monitor, std::optional<uint64_t> commitID) {
+    const auto removed = std::erase_if(m_queue, [&](const auto& data) {
+        if (data->m_surface && data->m_monitor && (data->m_monitor != monitor || data->m_commitID != commitID))
+            return false;
         discardFeedbacks(data->m_feedbacks);
-    }
-
-    std::erase_if(m_queue, [monitor](const auto& data) { return !data->m_surface || (data->m_monitor == monitor && !data->m_commitID) || !data->m_monitor; });
+        return true;
+    });
+    if (removed)
+        pruneFeedbacks();
 }
 
 void CPresentationProtocol::discardFeedbacks(std::vector<WP<CPresentationFeedback>>& feedbacks) {
-    for (auto const& feedback : feedbacks) {
-        if (!feedback || feedback->m_done)
-            continue;
-
-        feedback->sendDiscarded();
+    for (const auto& feedback : feedbacks) {
+        if (feedback)
+            feedback->sendDiscarded();
     }
-
     feedbacks.clear();
-    std::erase_if(m_feedbacks, [](const auto& other) { return !other->m_surface || other->m_done; });
+}
+
+void CPresentationProtocol::pruneFeedbacks() {
+    std::erase_if(m_feedbacks, [](const auto& feedback) {
+        if (!feedback->m_surface)
+            feedback->sendDiscarded();
+        return feedback->m_done;
+    });
 }
 
 void CPresentationProtocol::discardFeedbacksForSurface(WP<CWLSurfaceResource> surface) {
-    if (!surface)
+    if (!surface) {
+        pruneFeedbacks();
         return;
+    }
 
     for (auto const& feedback : m_feedbacks) {
         if (feedback->m_surface != surface)
@@ -239,7 +241,7 @@ void CPresentationProtocol::discardFeedbacksForSurface(WP<CWLSurfaceResource> su
     }
 
     std::erase_if(m_queue, [surface](const auto& other) { return !other->m_surface || other->m_surface == surface; });
-    std::erase_if(m_feedbacks, [](const auto& other) { return !other->m_surface || other->m_done; });
+    pruneFeedbacks();
 }
 
 bool CPresentationProtocol::hasPendingFeedbacks() const {

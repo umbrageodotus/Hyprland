@@ -66,9 +66,11 @@ class CPresentationProtocol : public IWaylandProtocol {
     void discardUntagged(PHLMONITOR monitor);
     void discardFeedbacks(std::vector<WP<CPresentationFeedback>>& feedbacks);
     void discardFeedbacksForSurface(WP<CWLSurfaceResource> surface);
+    void pruneFeedbacks();
     bool hasPendingFeedbacks() const;
 
   private:
+    void discardQueuedMatching(PHLMONITOR monitor, std::optional<uint64_t> commitID);
     void onManagerResourceDestroy(wl_resource* res);
     void destroyResource(CPresentationFeedback* feedback);
     void onGetFeedback(CWpPresentation* pMgr, wl_resource* surf, uint32_t id);
